@@ -6,7 +6,6 @@ import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.text.Text;
 import net.minecraft.util.math.Box;
-import net.fabricmc.fabric.api.entity.event.v1.ServerEntityWorldChangeEvents;
 
 import java.util.Comparator;
 import java.util.List;
@@ -35,7 +34,7 @@ public final class LivingMindsBrain {
                                     ServerPlayerEntity player,
                                     net.minecraft.network.message.MessageType.Parameters params) {
         if (!LivingMindsConfig.AI_ENABLED) return;
-        String content = message.getContent();
+        String content = message.getContent().getString();
         if (content == null || content.trim().isEmpty()) return;
 
         ServerWorld world = player.getServerWorld();
@@ -66,11 +65,11 @@ public final class LivingMindsBrain {
 
     public static void onWorldTick(ServerWorld world) {
         if (!LivingMindsConfig.AI_ENABLED || !LivingMindsConfig.SPONTANEOUS_CHAT) return;
-        if (world.getTime() % 20L != 0L || world.getPlayers().isEmpty()) return;
+        if (world.getTime() % 20L != 0L || world.getPlayers(player -> true).isEmpty()) return;
 
         int processed = 0;
         int range = LivingMindsConfig.PERCEPTION_RANGE;
-        for (ServerPlayerEntity player : world.getPlayers()) {
+        for (ServerPlayerEntity player : world.getPlayers(player -> true)) {
             Box area = player.getBoundingBox().expand(range);
             List<MobEntity> nearby = world.getEntitiesByClass(
                     MobEntity.class, area,
