@@ -34,8 +34,10 @@ public final class LivingMindsBrain {
                                     ServerPlayerEntity player,
                                     net.minecraft.network.message.MessageType.Parameters params) {
         if (!LivingMindsConfig.AI_ENABLED) return;
-        String content = message.getContent();
-        if (content == null || content.trim().isEmpty()) return;
+        Text contentText = message.getContent();
+        if (contentText == null) return;
+        String content = contentText.getString();
+        if (content.trim().isEmpty()) return;
 
         ServerWorld world = player.getServerWorld();
         int range = LivingMindsConfig.PERCEPTION_RANGE;
@@ -49,7 +51,7 @@ public final class LivingMindsBrain {
         for (MobEntity mob : nearby) {
             MindState mind = mindFor(mob);
             long now = world.getTime();
-            if (mind.lastPlayer.equals(player.getUuid()) && mind.cooldownUntil > now) continue;
+            if (player.getUuid().equals(mind.lastPlayer) && mind.cooldownUntil > now) continue;
             if (RANDOM.nextFloat() > 0.48F) continue;
 
             mind.lastPlayer = player.getUuid();
