@@ -25,7 +25,9 @@ dependencies {
     modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
     modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
 
-    modCompileOnly "de.maxhenkel.voicechat:voicechat-api:${project.voicechat_api_version}"
+    implementation "de.maxhenkel.voicechat:voicechat-api:${project.voicechat_api_version}"
+    modRuntimeOnly "de.maxhenkel.voicechat:voicechat-api:${project.voicechat_api_version}:fabric-stub"
+    modRuntimeOnly "maven.modrinth:9eGKb6K1:moiHjUsv"
 }
 
 processResources {
