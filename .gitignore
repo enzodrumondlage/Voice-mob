@@ -1,0 +1,13 @@
+.gradle/
+build/
+run/
+out/
+.idea/
+*.iml
+*.class
+.DS_Store
+
+# Local API credentials: never commit secrets.
+config/livingmindsai-secrets.toml
+.env
+.env.*
