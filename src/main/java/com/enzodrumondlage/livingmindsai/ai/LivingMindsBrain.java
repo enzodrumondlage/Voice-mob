@@ -1,131 +1,109 @@
 package com.enzodrumondlage.livingmindsai.ai;
 
 import com.enzodrumondlage.livingmindsai.config.LivingMindsConfig;
-import net.minecraft.network.chat.Component;
-import net.minecraft.server.level.ServerLevel;
-import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.entity.Mob;
-import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.phys.AABB;
-import net.minecraftforge.event.ServerChatEvent;
-import net.minecraftforge.event.TickEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraft.entity.mob.MobEntity;
+import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.server.world.ServerWorld;
+import net.minecraft.text.Text;
+import net.minecraft.util.math.Box;
+import net.fabricmc.fabric.api.entity.event.v1.ServerEntityWorldChangeEvents;
 
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Random;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * First playable brain layer: persistent personality, simple memory,
- * proximity reactions to typed chat, and occasional ambient speech.
+ * Primeira camada jogável para Fabric: personalidades, memória em execução,
+ * respostas ao chat digitado e comentários espontâneos.
  *
- * This is deliberately local and deterministic; it does not claim to be
- * a generative AI or speech-to-text system.
+ * A memória desta primeira versão fica na RAM e é perdida ao reiniciar o mundo.
+ * Não é uma IA generativa nem faz reconhecimento de fala.
  */
 public final class LivingMindsBrain {
-    private static final String PERSONALITY = "livingminds_personality";
-    private static final String LAST_PLAYER = "livingminds_last_player";
-    private static final String LAST_MESSAGE = "livingminds_last_message";
-    private static final String MESSAGE_COUNT = "livingminds_message_count";
-    private static final String NEXT_CHAT = "livingminds_next_chat";
-    private static final String LAST_REACTED = "livingminds_last_reacted";
     private static final Random RANDOM = new Random();
-
-    private static final String[] PERSONALITIES = {
-            "curioso", "amigável", "tímido", "rabugento"
-    };
+    private static final Map<UUID, MindState> MINDS = new ConcurrentHashMap<>();
+    private static final String[] PERSONALITIES = {"curioso", "amigável", "tímido", "rabugento"};
 
     private LivingMindsBrain() {
     }
 
-    @SubscribeEvent
-    public static void onPlayerChat(ServerChatEvent event) {
-        if (!LivingMindsConfig.AI_ENABLED.get()) return;
+    public static void onPlayerChat(net.minecraft.network.message.SignedMessage message,
+                                    ServerPlayerEntity player,
+                                    net.minecraft.network.message.MessageType.Parameters params) {
+        if (!LivingMindsConfig.AI_ENABLED) return;
+        String content = message.getContent();
+        if (content == null || content.trim().isEmpty()) return;
 
-        ServerPlayer player = event.getPlayer();
-        ServerLevel level = player.serverLevel();
-        int range = LivingMindsConfig.PERCEPTION_RANGE.get();
-        AABB area = player.getBoundingBox().inflate(range);
+        ServerWorld world = player.getServerWorld();
+        int range = LivingMindsConfig.PERCEPTION_RANGE;
+        Box area = player.getBoundingBox().expand(range);
+        List<MobEntity> nearby = world.getEntitiesByClass(
+                MobEntity.class, area,
+                mob -> mob.isAlive() && mob.squaredDistanceTo(player) <= (double) range * range
+        );
+        nearby.sort(Comparator.comparingDouble(mob -> mob.squaredDistanceTo(player)));
 
-        List<Mob> nearby = level.getEntitiesOfClass(Mob.class, area,
-                mob -> mob.isAlive() && mob.distanceToSqr(player) <= (double) range * range);
-        nearby.sort(Comparator.comparingDouble(mob -> mob.distanceToSqr(player)));
-
-        String message = event.getMessage().getString().trim();
-        if (message.isEmpty()) return;
-
-        // One nearby mob answers each message, preventing chat spam.
-        for (Mob mob : nearby) {
-            ensureMind(mob);
-            if (mob.getPersistentData().getString(LAST_REACTED).equals(player.getStringUUID())
-                    && mob.getPersistentData().getLong("livingminds_react_cooldown") > level.getGameTime()) {
-                continue;
-            }
+        for (MobEntity mob : nearby) {
+            MindState mind = mindFor(mob);
+            long now = world.getTime();
+            if (mind.lastPlayer.equals(player.getUuid()) && mind.cooldownUntil > now) continue;
             if (RANDOM.nextFloat() > 0.48F) continue;
 
-            remember(mob, player, message);
-            String answer = makeReply(mob, message);
-            player.sendSystemMessage(Component.literal("§b[" + mob.getName().getString() + "] §f" + answer));
-            mob.getPersistentData().putString(LAST_REACTED, player.getStringUUID());
-            mob.getPersistentData().putLong("livingminds_react_cooldown", level.getGameTime() + 80L);
+            mind.lastPlayer = player.getUuid();
+            mind.lastMessage = content.substring(0, Math.min(180, content.length()));
+            mind.messageCount++;
+            mind.cooldownUntil = now + 80L;
+
+            String reply = makeReply(mob, mind, content);
+            player.sendMessage(Text.literal("§b[" + mob.getDisplayName().getString() + "] §f" + reply), false);
             break;
         }
     }
 
-    @SubscribeEvent
-    public static void onLevelTick(TickEvent.LevelTickEvent event) {
-        if (event.phase != TickEvent.Phase.END || !(event.level instanceof ServerLevel level)) return;
-        if (!LivingMindsConfig.AI_ENABLED.get() || !LivingMindsConfig.SPONTANEOUS_CHAT.get()) return;
-        if (level.getGameTime() % 20L != 0L || level.players().isEmpty()) return;
+    public static void onWorldTick(ServerWorld world) {
+        if (!LivingMindsConfig.AI_ENABLED || !LivingMindsConfig.SPONTANEOUS_CHAT) return;
+        if (world.getTime() % 20L != 0L || world.getPlayers().isEmpty()) return;
 
-        int range = LivingMindsConfig.PERCEPTION_RANGE.get();
-        int max = LivingMindsConfig.MAX_INTELLIGENT_MOBS.get();
         int processed = 0;
-
-        for (ServerPlayer player : level.players()) {
-            AABB area = player.getBoundingBox().inflate(range);
-            List<Mob> nearby = level.getEntitiesOfClass(Mob.class, area,
-                    mob -> mob.isAlive() && mob.distanceToSqr(player) <= (double) range * range);
-            for (Mob mob : nearby) {
-                if (processed++ >= max) return;
-                ensureMind(mob);
-                long next = mob.getPersistentData().getLong(NEXT_CHAT);
-                if (next == 0L) {
-                    scheduleNextChat(mob, level.getGameTime());
+        int range = LivingMindsConfig.PERCEPTION_RANGE;
+        for (ServerPlayerEntity player : world.getPlayers()) {
+            Box area = player.getBoundingBox().expand(range);
+            List<MobEntity> nearby = world.getEntitiesByClass(
+                    MobEntity.class, area,
+                    mob -> mob.isAlive() && mob.squaredDistanceTo(player) <= (double) range * range
+            );
+            for (MobEntity mob : nearby) {
+                if (processed++ >= LivingMindsConfig.MAX_INTELLIGENT_MOBS) return;
+                MindState mind = mindFor(mob);
+                if (mind.nextAmbientAt == 0L) {
+                    schedule(mind, world.getTime());
                     continue;
                 }
-                if (level.getGameTime() < next) continue;
+                if (world.getTime() < mind.nextAmbientAt) continue;
                 if (RANDOM.nextFloat() < 0.28F) {
-                    player.sendSystemMessage(Component.literal("§b[" + mob.getName().getString()
-                            + "] §f" + ambientLine(mob)));
+                    player.sendMessage(Text.literal("§b[" + mob.getDisplayName().getString()
+                            + "] §f" + ambientLine(mind.personality)), false);
                 }
-                scheduleNextChat(mob, level.getGameTime());
+                schedule(mind, world.getTime());
             }
         }
     }
 
-    private static void ensureMind(Mob mob) {
-        if (!mob.getPersistentData().contains(PERSONALITY)) {
-            mob.getPersistentData().putString(PERSONALITY,
-                    PERSONALITIES[Math.floorMod(mob.getUUID().hashCode(), PERSONALITIES.length)]);
-        }
+    private static MindState mindFor(MobEntity mob) {
+        return MINDS.computeIfAbsent(mob.getUuid(), id -> {
+            int index = Math.floorMod(id.hashCode(), PERSONALITIES.length);
+            return new MindState(PERSONALITIES[index]);
+        });
     }
 
-    private static void remember(Mob mob, Player player, String message) {
-        mob.getPersistentData().putString(LAST_PLAYER, player.getName().getString());
-        mob.getPersistentData().putString(LAST_MESSAGE, message.substring(0, Math.min(180, message.length())));
-        mob.getPersistentData().putInt(MESSAGE_COUNT,
-                mob.getPersistentData().getInt(MESSAGE_COUNT) + 1);
-    }
-
-    private static String makeReply(Mob mob, String message) {
+    private static String makeReply(MobEntity mob, MindState mind, String message) {
         String lower = message.toLowerCase(Locale.ROOT);
-        String personality = mob.getPersistentData().getString(PERSONALITY);
-        String remembered = mob.getPersistentData().getString(LAST_MESSAGE);
-
         if (containsAny(lower, "oi", "olá", "ola", "bom dia", "boa tarde", "boa noite")) {
-            return switch (personality) {
+            return switch (mind.personality) {
                 case "tímido" -> "Oi... eu ouvi você.";
                 case "rabugento" -> "Oi. Só não faça muito barulho.";
                 case "curioso" -> "Olá! O que está acontecendo por aqui?";
@@ -133,22 +111,23 @@ public final class LivingMindsBrain {
             };
         }
         if (containsAny(lower, "quem é você", "quem e voce", "seu nome")) {
-            return "Sou " + mob.getName().getString() + ". Acho que ainda estou descobrindo quem sou.";
+            return "Sou " + mob.getDisplayName().getString() + ". Ainda estou descobrindo quem sou.";
         }
         if (containsAny(lower, "segue", "vem", "venha")) {
-            return personality.equals("tímido") ? "Talvez... vou ficar por perto." : "Vou observar você por enquanto.";
+            return mind.personality.equals("tímido")
+                    ? "Talvez... vou ficar por perto." : "Vou observar você por enquanto.";
         }
         if (containsAny(lower, "tchau", "adeus", "até mais", "ate mais")) {
-            return "Até mais, " + mob.getPersistentData().getString(LAST_PLAYER) + "!";
+            return "Até mais!";
         }
-        if (personality.equals("rabugento")) return "Hum. Não sei se gostei disso.";
-        if (personality.equals("tímido")) return "Eu ouvi, mas não sei muito bem o que responder...";
-        if (personality.equals("curioso")) return "Interessante... pode me contar mais sobre isso?";
-        return "Entendi. Vou guardar isso na memória: " + remembered;
+        if (mind.personality.equals("rabugento")) return "Hum. Não sei se gostei disso.";
+        if (mind.personality.equals("tímido")) return "Eu ouvi, mas não sei muito bem o que responder...";
+        if (mind.personality.equals("curioso")) return "Interessante... pode me contar mais sobre isso?";
+        return "Entendi. Vou guardar isso na memória: " + mind.lastMessage;
     }
 
-    private static String ambientLine(Mob mob) {
-        return switch (mob.getPersistentData().getString(PERSONALITY)) {
+    private static String ambientLine(String personality) {
+        return switch (personality) {
             case "curioso" -> "O que será que existe além daqui?";
             case "amigável" -> "Gosto quando o lugar está tranquilo.";
             case "tímido" -> "Espero que ninguém esteja me observando...";
@@ -156,15 +135,27 @@ public final class LivingMindsBrain {
         };
     }
 
-    private static void scheduleNextChat(Mob mob, long now) {
-        int min = LivingMindsConfig.MIN_CHAT_INTERVAL_SECONDS.get();
-        int max = Math.max(min, LivingMindsConfig.MAX_CHAT_INTERVAL_SECONDS.get());
-        int delay = min + RANDOM.nextInt(max - min + 1);
-        mob.getPersistentData().putLong(NEXT_CHAT, now + delay * 20L);
+    private static void schedule(MindState mind, long now) {
+        int min = LivingMindsConfig.MIN_CHAT_INTERVAL_SECONDS;
+        int max = Math.max(min, LivingMindsConfig.MAX_CHAT_INTERVAL_SECONDS);
+        mind.nextAmbientAt = now + (min + RANDOM.nextInt(max - min + 1)) * 20L;
     }
 
     private static boolean containsAny(String value, String... terms) {
         for (String term : terms) if (value.contains(term)) return true;
         return false;
+    }
+
+    private static final class MindState {
+        private final String personality;
+        private UUID lastPlayer;
+        private String lastMessage = "";
+        private int messageCount;
+        private long cooldownUntil;
+        private long nextAmbientAt;
+
+        private MindState(String personality) {
+            this.personality = personality;
+        }
     }
 }
