@@ -1,5 +1,6 @@
 package com.enzodrumondlage.livingmindsai;
 
+import com.enzodrumondlage.livingmindsai.ai.LivingMindsBrain;
 import com.enzodrumondlage.livingmindsai.config.LivingMindsConfig;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.fml.ModLoadingContext;
@@ -19,7 +20,7 @@ public final class LivingMindsAI {
                 LivingMindsConfig.COMMON_SPEC
         );
 
-        MinecraftForge.EVENT_BUS.register(this);
-        LOGGER.info("Living Minds AI inicializado. A integração de voz exige Simple Voice Chat.");
+        MinecraftForge.EVENT_BUS.register(LivingMindsBrain.class);
+        LOGGER.info("Living Minds AI inicializado: personalidades, memória local e conversas por texto ativadas.");
     }
 }
