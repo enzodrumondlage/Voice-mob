@@ -1,6 +1,5 @@
 package com.enzodrumondlage.livingmindsai.ai;
 
-import com.enzodrumondlage.livingmindsai.LivingMindsAI;
 import com.enzodrumondlage.livingmindsai.config.LivingMindsConfig;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
@@ -59,8 +58,7 @@ public final class LivingMindsBrain {
         // One nearby mob answers each message, preventing chat spam.
         for (Mob mob : nearby) {
             ensureMind(mob);
-            if (mob.getPersistentData().getUUID(LAST_REACTED) != null
-                    && mob.getPersistentData().getUUID(LAST_REACTED).equals(player.getUUID())
+            if (mob.getPersistentData().getString(LAST_REACTED).equals(player.getStringUUID())
                     && mob.getPersistentData().getLong("livingminds_react_cooldown") > level.getGameTime()) {
                 continue;
             }
@@ -69,7 +67,7 @@ public final class LivingMindsBrain {
             remember(mob, player, message);
             String answer = makeReply(mob, message);
             player.sendSystemMessage(Component.literal("§b[" + mob.getName().getString() + "] §f" + answer));
-            mob.getPersistentData().putUUID(LAST_REACTED, player.getUUID());
+            mob.getPersistentData().putString(LAST_REACTED, player.getStringUUID());
             mob.getPersistentData().putLong("livingminds_react_cooldown", level.getGameTime() + 80L);
             break;
         }
