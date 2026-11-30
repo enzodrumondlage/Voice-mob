@@ -34,7 +34,7 @@ public final class LivingMindsBrain {
                                     ServerPlayerEntity player,
                                     net.minecraft.network.message.MessageType.Parameters params) {
         if (!LivingMindsConfig.AI_ENABLED) return;
-        String content = message.getContent().getString();
+        String content = message.getContent();
         if (content == null || content.trim().isEmpty()) return;
 
         ServerWorld world = player.getServerWorld();
