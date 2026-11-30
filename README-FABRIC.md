@@ -28,3 +28,6 @@ gradle build
 ```
 
 O JAR será gerado em `build/libs/`.
+
+
+Build workflow: `.github/workflows/build-fabric.yml`.
